@@ -169,6 +169,7 @@ class TestExperimentResultValidation:
         with pytest.raises(TypeError):
             ExperimentResult(**values)
 
+
 class TestExperimentResultImmutability:
     def test_dataclass_is_frozen(self, experiment_result):
         with pytest.raises(FrozenInstanceError):
@@ -190,10 +191,7 @@ class TestExperimentResultSerialization:
         assert result == {
             "run": run.to_dict(),
             "response": response.to_dict(),
-            "test_results": [
-                item.to_dict()
-                for item in experiment_result.test_results
-            ],
+            "test_results": [item.to_dict() for item in experiment_result.test_results],
         }
 
     def test_serialization_produces_valid_json(self, experiment_result):

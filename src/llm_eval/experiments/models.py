@@ -55,7 +55,5 @@ class ExperimentResult:
         return {
             "run": self.run.to_dict(),
             "response": self.response.to_dict(),
-            "test_results": [
-                result.to_dict() for result in self.test_results
-            ],
+            "test_results": [result.to_dict() for result in self.test_results],
         }

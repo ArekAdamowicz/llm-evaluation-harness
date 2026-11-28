@@ -27,8 +27,7 @@ class TestCodeExtractor:
         result = CodeExtractor.extract(response)
 
         assert result == (
-            "def calculate_average(numbers):\n"
-            "    return sum(numbers) / len(numbers)"
+            "def calculate_average(numbers):\n    return sum(numbers) / len(numbers)"
         )
 
     def test_extracts_code_from_unlabeled_markdown_fence(self):
@@ -42,8 +41,7 @@ class TestCodeExtractor:
         result = CodeExtractor.extract(response)
 
         assert result == (
-            "def calculate_average(numbers):\n"
-            "    return sum(numbers) / len(numbers)"
+            "def calculate_average(numbers):\n    return sum(numbers) / len(numbers)"
         )
 
     def test_raises_error_when_multiple_code_blocks_exist(self):
@@ -103,8 +101,7 @@ class TestCodeExtractor:
         result = CodeExtractor.extract(response)
 
         assert result == (
-            "def calculate_average(numbers):\r\n"
-            "    return sum(numbers) / len(numbers)"
+            "def calculate_average(numbers):\r\n    return sum(numbers) / len(numbers)"
         )
 
     def test_raises_error_for_unclosed_markdown_fence(self):
@@ -116,7 +113,7 @@ class TestCodeExtractor:
     def test_preserves_backticks_inside_string_literal(self):
         response = (
             "```python\n"
-            'def explain_markdown():\n'
+            "def explain_markdown():\n"
             '    print("Use ``` to format code")\n'
             "```"
         )
@@ -124,8 +121,7 @@ class TestCodeExtractor:
         result = CodeExtractor.extract(response)
 
         assert result == (
-            "def explain_markdown():\n"
-            '    print("Use ``` to format code")'
+            'def explain_markdown():\n    print("Use ``` to format code")'
         )
 
     def test_preserves_backticks_inside_comment(self):
@@ -146,11 +142,7 @@ class TestCodeExtractor:
         )
 
     def test_accepts_indented_closing_fence(self):
-        response = (
-            "```python\n"
-            "print('hello')\n"
-            "   ```   "
-        )
+        response = "```python\nprint('hello')\n   ```   "
 
         result = CodeExtractor.extract(response)
 
@@ -168,7 +160,5 @@ class TestCodeExtractor:
         result = CodeExtractor.extract(response)
 
         assert result == (
-            "def example():\n"
-            "    # ``` this is not a closing marker\n"
-            "    return True"
+            "def example():\n    # ``` this is not a closing marker\n    return True"
         )

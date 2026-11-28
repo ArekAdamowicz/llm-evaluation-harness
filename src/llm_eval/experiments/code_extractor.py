@@ -62,9 +62,7 @@ class CodeExtractor:
             language, code = blocks[0]
 
             if language not in ("", "python", "py"):
-                raise CodeExtractionError(
-                    f"unsupported code language: {language}"
-                )
+                raise CodeExtractionError(f"unsupported code language: {language}")
 
             code = code.strip()
 
@@ -72,12 +70,6 @@ class CodeExtractor:
                 raise CodeExtractionError("code block is empty")
 
             return code
-
-        if "```" in response_text:
-            raise CodeExtractionError("malformed Markdown code block")
-
-        return response_text.strip()
-
 
         if "```" in response_text:
             raise CodeExtractionError("malformed Markdown code block")
