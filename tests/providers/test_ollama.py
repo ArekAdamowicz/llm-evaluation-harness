@@ -2,6 +2,7 @@
 
 import json
 from dataclasses import FrozenInstanceError
+from http.client import IncompleteRead
 from unittest.mock import MagicMock, patch
 from urllib.error import HTTPError, URLError
 
@@ -10,6 +11,7 @@ import pytest
 from llm_eval.providers.exceptions import (
     ProviderConnectionError,
     ProviderHTTPError,
+    ProviderResponseError,
     ProviderTimeoutError,
 )
 from llm_eval.providers.ollama import OllamaProvider, OllamaProviderConfig
@@ -285,7 +287,7 @@ class TestOllamaProviderConfigSeed:
 
 MOCK_OLLAMA_SUCCESS_RESPONSE = {
     "model": "llama3.2:3b",
-    "created_at": "2023-11-26T10:00:00Z",
+    "created_at": "2026-11-28T10:00:00.483921736Z",
     "response": "Mocked response text",
     "done": True,
     "prompt_eval_count": 10,
@@ -293,10 +295,13 @@ MOCK_OLLAMA_SUCCESS_RESPONSE = {
 }
 
 
-def _create_mock_urlopen_response(response_data=None):
+_DEFAULT_RESPONSE = object()
+
+
+def _create_mock_urlopen_response(response_data=_DEFAULT_RESPONSE):
     """Create a mock context-manager response from urllib."""
 
-    if response_data is None:
+    if response_data is _DEFAULT_RESPONSE:
         response_data = MOCK_OLLAMA_SUCCESS_RESPONSE
 
     response = MagicMock()
@@ -315,8 +320,7 @@ class TestOllamaProviderRequestBuilding:
         config = OllamaProviderConfig(model="llama3.2:3b")
         provider = OllamaProvider(config)
 
-        with pytest.raises(NotImplementedError):
-            provider.generate_response("What is Python?")
+        provider.generate_response("What is Python?")
 
         mock_urlopen.assert_called_once()
 
@@ -348,8 +352,7 @@ class TestOllamaProviderRequestBuilding:
         )
         provider = OllamaProvider(config)
 
-        with pytest.raises(NotImplementedError):
-            provider.generate_response("Explain Python.")
+        provider.generate_response("Explain Python.")
 
         mock_urlopen.assert_called_once()
 
@@ -377,8 +380,7 @@ class TestOllamaProviderRequestBuilding:
         )
         provider = OllamaProvider(config)
 
-        with pytest.raises(NotImplementedError):
-            provider.generate_response("Explain Python.")
+        provider.generate_response("Explain Python.")
 
         mock_urlopen.assert_called_once()
 
@@ -441,6 +443,20 @@ class TestOllamaProviderConnectionError:
 
         assert exc_info.value.__cause__ is os_error
 
+    @patch("urllib.request.urlopen")
+    def test_maps_incomplete_read_to_provider_connection_error(self, mock_urlopen):
+        incomplete_read = IncompleteRead(b'{"model":', 10)
+        response = _create_mock_urlopen_response()
+        response.read.side_effect = incomplete_read
+        mock_urlopen.return_value = response
+
+        provider = OllamaProvider(OllamaProviderConfig(model="llama3.2:3b"))
+
+        with pytest.raises(ProviderConnectionError) as exc_info:
+            provider.generate_response("What is Python?")
+
+        assert exc_info.value.__cause__ is incomplete_read
+
 
 class TestOllamaProviderTimeoutError:
     @patch("urllib.request.urlopen")
@@ -469,3 +485,293 @@ class TestOllamaProviderTimeoutError:
             provider.generate_response("What is Python?")
 
         assert exc_info.value.__cause__ is url_error
+
+
+class TestOllamaProviderResponse:
+    @patch("urllib.request.urlopen")
+    def test_returns_model_response_from_successful_response(self, mock_urlopen):
+        response_data = {
+            "model": "llama3.2:3b",
+            "created_at": "2026-11-28T10:00:00.483921736Z",
+            "response": "Python is a programming language.",
+            "done": True,
+            "total_duration": 2_500_000_000,
+            "prompt_eval_count": 10,
+            "eval_count": 5,
+        }
+        mock_urlopen.return_value = _create_mock_urlopen_response(response_data)
+
+        config = OllamaProviderConfig(
+            model="llama3.2:3b",
+            temperature=0.7,
+            top_p=0.9,
+            seed=42,
+        )
+        provider = OllamaProvider(config)
+
+        result = provider.generate_response("What is Python?")
+
+        assert result.response_text == "Python is a programming language."
+        assert result.model_info.provider == "ollama"
+        assert result.model_info.name == "llama3.2:3b"
+        assert result.model_info.temperature == 0.7
+        assert result.model_info.top_p == 0.9
+        assert result.model_info.seed == 42
+
+        assert result.metrics.latency_ms == 2500.0
+        assert result.metrics.input_tokens == 10
+        assert result.metrics.output_tokens == 5
+        assert result.metrics.total_tokens == 15
+        assert result.metrics.estimated_cost is None
+
+        assert result.timestamp.isoformat() == "2026-11-28T10:00:00.483921+00:00"
+
+    @patch("urllib.request.urlopen")
+    def test_returns_none_for_missing_optional_metrics(self, mock_urlopen):
+        response_data = {
+            "model": "llama3.2:3b",
+            "created_at": "2026-11-28T10:00:00.483921736Z",
+            "response": "Hello",
+        }
+        mock_urlopen.return_value = _create_mock_urlopen_response(response_data)
+
+        provider = OllamaProvider(OllamaProviderConfig(model="llama3.2:3b"))
+
+        result = provider.generate_response("What is Python?")
+
+        assert result.metrics.latency_ms is None
+        assert result.metrics.input_tokens is None
+        assert result.metrics.output_tokens is None
+        assert result.metrics.total_tokens is None
+        assert result.metrics.estimated_cost is None
+        assert result.metrics.cost_currency is None
+
+    @pytest.mark.parametrize("prompt", [None, 123, [], {}])
+    @patch("urllib.request.urlopen")
+    def test_rejects_non_string_prompt(self, mock_urlopen, prompt):
+        provider = OllamaProvider(OllamaProviderConfig(model="llama3.2:3b"))
+
+        with pytest.raises(TypeError, match="prompt must be a string"):
+            provider.generate_response(prompt)
+
+        mock_urlopen.assert_not_called()
+
+    def test_rejects_invalid_config_type(self):
+        with pytest.raises(
+            TypeError,
+            match="config must be OllamaProviderConfig",
+        ):
+            OllamaProvider(object())
+
+    @pytest.mark.parametrize(
+        "metric_fields,expected_input,expected_output",
+        [
+            ({"prompt_eval_count": 10}, 10, None),
+            ({"eval_count": 5}, None, 5),
+        ],
+    )
+    @patch("urllib.request.urlopen")
+    def test_returns_none_total_tokens_for_partial_metrics(
+        self,
+        mock_urlopen,
+        metric_fields,
+        expected_input,
+        expected_output,
+    ):
+        response_data = {
+            "model": "llama3.2:3b",
+            "created_at": "2026-11-28T10:00:00Z",
+            "response": "Hello",
+            **metric_fields,
+        }
+        mock_urlopen.return_value = _create_mock_urlopen_response(response_data)
+
+        provider = OllamaProvider(OllamaProviderConfig(model="llama3.2:3b"))
+
+        result = provider.generate_response("What is Python?")
+
+        assert result.metrics.input_tokens == expected_input
+        assert result.metrics.output_tokens == expected_output
+        assert result.metrics.total_tokens is None
+
+
+class TestOllamaProviderResponseError:
+    @patch("urllib.request.urlopen")
+    def test_maps_invalid_json_to_provider_response_error(self, mock_urlopen):
+        response = MagicMock()
+        response.read.return_value = b"not valid json"
+        response.__enter__.return_value = response
+        mock_urlopen.return_value = response
+
+        provider = OllamaProvider(OllamaProviderConfig(model="llama3.2:3b"))
+
+        with pytest.raises(ProviderResponseError) as exc_info:
+            provider.generate_response("What is Python?")
+
+        assert isinstance(exc_info.value.__cause__, json.JSONDecodeError)
+
+    @pytest.mark.parametrize(
+        "response_data",
+        [
+            [],
+            "response",
+            None,
+        ],
+    )
+    @patch("urllib.request.urlopen")
+    def test_rejects_non_object_json_response(
+        self,
+        mock_urlopen,
+        response_data,
+    ):
+        mock_urlopen.return_value = _create_mock_urlopen_response(response_data)
+
+        provider = OllamaProvider(OllamaProviderConfig(model="llama3.2:3b"))
+
+        with pytest.raises(ProviderResponseError):
+            provider.generate_response("What is Python?")
+
+    @pytest.mark.parametrize(
+        "missing_field",
+        [
+            "model",
+            "created_at",
+            "response",
+        ],
+    )
+    @patch("urllib.request.urlopen")
+    def test_rejects_response_missing_required_fields(
+        self,
+        mock_urlopen,
+        missing_field,
+    ):
+        response_data = {
+            "model": "llama3.2:3b",
+            "created_at": "2026-11-28T10:00:00Z",
+            "response": "Hello",
+        }
+        response_data.pop(missing_field)
+
+        mock_urlopen.return_value = _create_mock_urlopen_response(response_data)
+
+        provider = OllamaProvider(OllamaProviderConfig(model="llama3.2:3b"))
+
+        with pytest.raises(ProviderResponseError):
+            provider.generate_response("What is Python?")
+
+    @pytest.mark.parametrize(
+        "field,value",
+        [
+            ("model", 123),
+            ("response", 123),
+            ("created_at", 123),
+        ],
+    )
+    @patch("urllib.request.urlopen")
+    def test_rejects_response_with_invalid_field_types(
+        self,
+        mock_urlopen,
+        field,
+        value,
+    ):
+        response_data = {
+            "model": "llama3.2:3b",
+            "created_at": "2026-11-28T10:00:00Z",
+            "response": "Hello",
+        }
+        response_data[field] = value
+
+        mock_urlopen.return_value = _create_mock_urlopen_response(response_data)
+
+        provider = OllamaProvider(OllamaProviderConfig(model="llama3.2:3b"))
+
+        with pytest.raises(ProviderResponseError):
+            provider.generate_response("What is Python?")
+
+    @pytest.mark.parametrize(
+        "created_at",
+        [
+            "not-a-date",
+            "2026-11-28T10:00:00",
+        ],
+    )
+    @patch("urllib.request.urlopen")
+    def test_rejects_invalid_created_at(
+        self,
+        mock_urlopen,
+        created_at,
+    ):
+        response_data = {
+            "model": "llama3.2:3b",
+            "created_at": created_at,
+            "response": "Hello",
+        }
+        mock_urlopen.return_value = _create_mock_urlopen_response(response_data)
+
+        provider = OllamaProvider(OllamaProviderConfig(model="llama3.2:3b"))
+
+        with pytest.raises(ProviderResponseError):
+            provider.generate_response("What is Python?")
+
+    @pytest.mark.parametrize(
+        "field,value",
+        [
+            ("total_duration", "2500000000"),
+            ("prompt_eval_count", "10"),
+            ("eval_count", "5"),
+            ("total_duration", -1),
+            ("prompt_eval_count", -1),
+            ("eval_count", -1),
+            ("total_duration", True),
+            ("prompt_eval_count", True),
+            ("eval_count", True),
+            ("total_duration", 10**400),
+        ],
+    )
+    @patch("urllib.request.urlopen")
+    def test_rejects_invalid_metric_values(
+        self,
+        mock_urlopen,
+        field,
+        value,
+    ):
+        response_data = {
+            "model": "llama3.2:3b",
+            "created_at": "2026-11-28T10:00:00Z",
+            "response": "Hello",
+            field: value,
+        }
+        mock_urlopen.return_value = _create_mock_urlopen_response(response_data)
+
+        provider = OllamaProvider(OllamaProviderConfig(model="llama3.2:3b"))
+
+        with pytest.raises(ProviderResponseError):
+            provider.generate_response("What is Python?")
+
+    @patch("urllib.request.urlopen")
+    def test_maps_direct_timeout_to_provider_timeout_error(self, mock_urlopen):
+        timeout_error = TimeoutError("Request timed out")
+        response = _create_mock_urlopen_response()
+        response.read.side_effect = timeout_error
+        mock_urlopen.return_value = response
+
+        provider = OllamaProvider(OllamaProviderConfig(model="llama3.2:3b"))
+
+        with pytest.raises(ProviderTimeoutError) as exc_info:
+            provider.generate_response("What is Python?")
+
+        assert exc_info.value.__cause__ is timeout_error
+
+    @patch("urllib.request.urlopen")
+    def test_maps_unicode_decode_error_to_provider_response_error(self, mock_urlopen):
+        response = MagicMock()
+        response.read.return_value = b"\xff"
+        response.__enter__.return_value = response
+        mock_urlopen.return_value = response
+
+        provider = OllamaProvider(OllamaProviderConfig(model="llama3.2:3b"))
+
+        with pytest.raises(ProviderResponseError) as exc_info:
+            provider.generate_response("What is Python?")
+
+        assert isinstance(exc_info.value.__cause__, UnicodeDecodeError)

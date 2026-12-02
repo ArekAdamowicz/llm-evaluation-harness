@@ -6,7 +6,11 @@ from llm_eval.providers.exceptions import (
     InvalidFixtureError,
     InvalidPromptError,
     PromptHashMismatchError,
+    ProviderConnectionError,
     ProviderError,
+    ProviderHTTPError,
+    ProviderResponseError,
+    ProviderTimeoutError,
     ResponseNotFoundError,
 )
 from llm_eval.providers.manual import ManualProvider, ManualProviderConfig
@@ -21,6 +25,10 @@ __all__ = [
     "ModelResponse",
     "PromptHashMismatchError",
     "Provider",
+    "ProviderConnectionError",
     "ProviderError",
+    "ProviderHTTPError",
+    "ProviderResponseError",
+    "ProviderTimeoutError",
     "ResponseNotFoundError",
 ]

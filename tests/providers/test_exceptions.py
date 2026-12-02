@@ -6,6 +6,7 @@ from llm_eval.providers.exceptions import (
     ProviderConnectionError,
     ProviderError,
     ProviderHTTPError,
+    ProviderResponseError,
     ProviderTimeoutError,
 )
 
@@ -19,6 +20,9 @@ class TestProviderExceptionsHierarchy:
 
     def test_timeout_error_inherits_provider_error(self):
         assert issubclass(ProviderTimeoutError, ProviderError)
+
+    def test_response_error_inherits_provider_error(self):
+        assert issubclass(ProviderResponseError, ProviderError)
 
 
 class TestProviderHTTPError:

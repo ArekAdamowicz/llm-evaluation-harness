@@ -39,3 +39,7 @@ class ProviderConnectionError(ProviderError):
 
 class ProviderTimeoutError(ProviderError):
     """Raised when the provider does not respond within the configured timeout."""
+
+
+class ProviderResponseError(ProviderError):
+    """Raised when the provider returns an invalid or malformed response."""
